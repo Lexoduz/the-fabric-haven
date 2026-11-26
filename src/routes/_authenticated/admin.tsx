@@ -5,7 +5,31 @@ import { supabase } from "@/integrations/supabase/client";
 import { type Product, money, withSignedProductImages } from "@/lib/products";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import {
+  addOrdinaryAdminByEmail,
+  listAdminUsers,
+  revokeOrdinaryAdmin,
+} from "@/lib/admin.functions";
+import { confirmOrderPayment, getAdminOrder, listAdminOrders } from "@/lib/admin-orders.functions";
+import { saveProduct } from "@/lib/admin-products.functions";
+import type {
+  AdminOrderDetail,
+  AdminOrderSummary,
+  ConfirmOrderPaymentResult,
+} from "@/lib/admin-orders.functions";
 
 export const Route = createFileRoute("/_authenticated/admin")({
   ssr: false,
@@ -14,17 +38,19 @@ export const Route = createFileRoute("/_authenticated/admin")({
     if (!userData.user) throw redirect({ to: "/auth" });
     const { data: adminRow, error } = await supabase
       .from("admin_users")
-      .select("user_id")
+      .select("user_id, role")
       .eq("user_id", userData.user.id)
       .maybeSingle();
     if (error || !adminRow) throw redirect({ to: "/" });
-    return { userId: userData.user.id };
+    return { userId: userData.user.id, adminRole: adminRow.role as string };
   },
   component: AdminPage,
 });
 
 function AdminPage() {
   const qc = useQueryClient();
+  const { adminRole } = Route.useRouteContext();
+  const isPrincipalAdmin = adminRole === "principal_admin";
   const [editing, setEditing] = useState<Product | null>(null);
   const [form, setForm] = useState<Partial<Product>>({});
   const [colors, setColors] = useState<string[]>([]);
@@ -33,6 +59,13 @@ function AdminPage() {
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [adminEmail, setAdminEmail] = useState("");
+  const [orderPage, setOrderPage] = useState(1);
+  const [orderPageSize] = useState(10);
+  const [orderStatusFilter, setOrderStatusFilter] = useState("");
+  const [orderSearchInput, setOrderSearchInput] = useState("");
+  const [orderSearch, setOrderSearch] = useState("");
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
 
   const productsQuery = useQuery({
     queryKey: ["admin-products"],
@@ -79,6 +112,75 @@ function AdminPage() {
   });
 
   const products = productsQuery.data ?? [];
+
+  const adminsQuery = useQuery({
+    queryKey: ["admin-users"],
+    queryFn: async () => listAdminUsers(),
+    enabled: isPrincipalAdmin,
+  });
+
+  const addAdminMutation = useMutation({
+    mutationFn: async (email: string) => addOrdinaryAdminByEmail({ data: { email } }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin-users"] });
+      setAdminEmail("");
+      toast.success("Admin added");
+    },
+    onError: (e: unknown) => toast.error(e instanceof Error ? e.message : "Failed to add admin"),
+  });
+
+  const revokeAdminMutation = useMutation({
+    mutationFn: async (userId: string) => revokeOrdinaryAdmin({ data: { userId } }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin-users"] });
+      toast.success("Admin access revoked");
+    },
+    onError: (e: unknown) =>
+      toast.error(e instanceof Error ? e.message : "Failed to revoke admin access"),
+  });
+
+  const ordinaryAdmins = adminsQuery.data?.admins ?? [];
+
+  useEffect(() => {
+    setOrderPage(1);
+  }, [orderSearch, orderStatusFilter]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setOrderSearch(orderSearchInput.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [orderSearchInput]);
+
+  const ordersQuery = useQuery({
+    queryKey: ["admin-orders", orderPage, orderPageSize, orderStatusFilter, orderSearch],
+    queryFn: async () =>
+      listAdminOrders({
+        data: {
+          page: orderPage,
+          pageSize: orderPageSize,
+          status: orderStatusFilter || undefined,
+          search: orderSearch || undefined,
+        },
+      }),
+  });
+
+  const confirmPaymentMutation = useMutation({
+    mutationFn: async (orderId: string) => confirmOrderPayment({ data: { orderId } }),
+    onSuccess: (result: ConfirmOrderPaymentResult) => {
+      qc.invalidateQueries({ queryKey: ["admin-orders"] });
+      if (selectedOrderId) qc.invalidateQueries({ queryKey: ["admin-order", selectedOrderId] });
+      toast.success(result.already_confirmed ? "Payment already confirmed." : "Payment confirmed.");
+    },
+    onError: (err: unknown) =>
+      toast.error(err instanceof Error ? err.message : "Unable to confirm payment."),
+  });
+
+  const orders = ordersQuery.data?.orders ?? [];
+
+  const orderDetailQuery = useQuery({
+    queryKey: ["admin-order", selectedOrderId],
+    queryFn: async () => getAdminOrder({ data: { orderId: selectedOrderId! } }),
+    enabled: !!selectedOrderId,
+  });
 
   useEffect(() => {
     let revoked = false;
@@ -193,6 +295,104 @@ function AdminPage() {
         </div>
       </section>
 
+      <section className="mb-8">
+        <h2 className="text-xl font-semibold mb-3">Orders</h2>
+        <div className="mb-4 flex flex-col gap-3 md:flex-row">
+          <Input
+            placeholder="Search order ID or shipping address"
+            value={orderSearchInput}
+            onChange={(e) => setOrderSearchInput(e.target.value)}
+          />
+          <select
+            className="border rounded px-3 py-2"
+            value={orderStatusFilter}
+            onChange={(e) => setOrderStatusFilter(e.target.value)}
+          >
+            <option value="">All statuses</option>
+            <option value="placed">placed</option>
+            <option value="processing">processing</option>
+            <option value="dispatched">dispatched</option>
+            <option value="delivered">delivered</option>
+          </select>
+        </div>
+        {ordersQuery.isLoading && <p className="text-sm text-muted-foreground">Loading orders�</p>}
+        {ordersQuery.isError && (
+          <p className="text-sm text-destructive">
+            Failed to load orders. <button onClick={() => ordersQuery.refetch()}>Retry</button>
+          </p>
+        )}
+        {!ordersQuery.isLoading && !ordersQuery.isError && orders.length === 0 && (
+          <p className="text-sm text-muted-foreground">No orders yet.</p>
+        )}
+        {orders.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b">
+                  <th className="p-2 text-left">Order</th>
+                  <th className="p-2 text-left">Customer</th>
+                  <th className="p-2 text-left">Status</th>
+                  <th className="p-2 text-left">Total</th>
+                  <th className="p-2 text-left">Date</th>
+                  <th className="p-2 text-left">Items</th>
+                  <th className="p-2"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {orders.map((order) => (
+                  <tr key={order.id} className="border-b">
+                    <td className="p-2 font-mono text-xs">{order.id.slice(0, 8)}</td>
+                    <td className="p-2">{order.customer_email ?? "Email unavailable"}</td>
+                    <td className="p-2">
+                      <span className="rounded bg-muted px-2 py-1">{order.status}</span>
+                    </td>
+                    <td className="p-2">{money(Number(order.total))}</td>
+                    <td className="p-2">{new Date(order.created_at).toLocaleString()}</td>
+                    <td className="p-2">{order.item_count}</td>
+                    <td className="p-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          className="inline-flex items-center justify-center rounded-md border border-border bg-background px-3 py-1.5 text-sm font-medium shadow-sm transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+                          onClick={() => setSelectedOrderId(order.id)}
+                        >
+                          View Details
+                        </button>
+                        {order.payment_status === "unpaid" && (
+                          <button
+                            type="button"
+                            className="inline-flex items-center justify-center rounded-md border border-green-700 bg-green-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
+                            onClick={() => confirmPaymentMutation.mutate(order.id)}
+                            disabled={confirmPaymentMutation.isPending}
+                          >
+                            Confirm Payment
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div className="mt-4 flex items-center gap-2">
+          <button disabled={orderPage <= 1} onClick={() => setOrderPage((p) => Math.max(1, p - 1))}>
+            Previous
+          </button>
+          <span className="text-sm">
+            Page {orderPage} of {Math.max(1, ordersQuery.data?.totalPages ?? 1)} (
+            {ordersQuery.data?.total ?? 0} results)
+          </span>
+          <button
+            disabled={orderPage >= (ordersQuery.data?.totalPages ?? 1)}
+            onClick={() => setOrderPage((p) => p + 1)}
+          >
+            Next
+          </button>
+        </div>
+      </section>
+
       <section>
         <h2 className="text-xl font-semibold mb-3">{editing ? "Edit product" : "Add product"}</h2>
         <div className="grid gap-3 max-w-xl">
@@ -214,14 +414,14 @@ function AdminPage() {
           <div>
             <label className="text-sm font-medium">Category</label>
             <select
-              className="w-full border rounded px-3 py-2"
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-foreground shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 [&_option]:bg-popover [&_option]:text-popover-foreground"
               value={form.category ?? ""}
               onChange={(e) => setForm({ ...form, category: e.target.value })}
             >
               <option value="">Select a department</option>
               {[
                 "Fabrics",
-                "Ready to Wears",
+                "Ready to Wear",
                 "Men Shoes",
                 "Men Caps",
                 "Perfumes",
@@ -246,6 +446,7 @@ function AdminPage() {
             type="number"
             value={form.price ?? ""}
             onChange={(e) => setForm({ ...form, price: Number(e.target.value) })}
+            className="[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
           />
           {/* unit field removed from admin form; database column preserved */}
           <div>
@@ -279,7 +480,7 @@ function AdminPage() {
                 {uploading ? "Uploading..." : "Choose image"}
               </Button>
               <p className="mt-2 text-xs text-muted-foreground">Drag & drop or click. Max 5 MB.</p>
-              {uploading && <p className="mt-2 text-sm">Uploading…</p>}
+              {uploading && <p className="mt-2 text-sm">Uploading...</p>}
             </div>
             {previewUrl && (
               <img src={previewUrl} alt="Preview" className="mt-3 h-40 w-40 rounded object-cover" />
@@ -354,6 +555,192 @@ function AdminPage() {
           Back to store
         </Link>
       </div>
+
+      {isPrincipalAdmin && (
+        <section className="mt-10 border-t pt-8">
+          <h2 className="text-xl font-semibold mb-3">Admin Management</h2>
+          <p className="text-sm text-muted-foreground mb-4">
+            Add or revoke ordinary admin access. Only registered users can be added.
+          </p>
+
+          <div className="flex flex-col gap-2 max-w-xl mb-6 sm:flex-row">
+            <Input
+              type="email"
+              placeholder="Registered user email"
+              value={adminEmail}
+              onChange={(e) => setAdminEmail(e.target.value)}
+              disabled={addAdminMutation.isPending}
+            />
+            <Button
+              onClick={() => {
+                const email = adminEmail.trim();
+                if (!email) {
+                  toast.error("Please enter an email address.");
+                  return;
+                }
+                addAdminMutation.mutate(email);
+              }}
+              disabled={addAdminMutation.isPending || !adminEmail.trim()}
+            >
+              {addAdminMutation.isPending ? "Adding..." : "Add Admin"}
+            </Button>
+          </div>
+
+          <div className="grid gap-3 max-w-2xl">
+            {adminsQuery.isLoading && (
+              <p className="text-sm text-muted-foreground">Loading admins...</p>
+            )}
+            {adminsQuery.isError && (
+              <p className="text-sm text-destructive">
+                {adminsQuery.error instanceof Error
+                  ? adminsQuery.error.message
+                  : "Failed to load admins."}
+              </p>
+            )}
+            {!adminsQuery.isLoading && ordinaryAdmins.length === 0 && !adminsQuery.isError && (
+              <p className="text-sm text-muted-foreground">No ordinary admins.</p>
+            )}
+            {ordinaryAdmins.map((admin) => {
+              const isRevoking =
+                revokeAdminMutation.isPending && revokeAdminMutation.variables === admin.user_id;
+              return (
+                <div
+                  key={admin.user_id}
+                  className="flex items-center justify-between border rounded p-3 gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="font-medium truncate">{admin.email ?? "Email unavailable"}</div>
+                    <div className="text-xs text-muted-foreground truncate">{admin.user_id}</div>
+                    <div className="text-xs text-muted-foreground">Role: {admin.role}</div>
+                  </div>
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        disabled={revokeAdminMutation.isPending}
+                      >
+                        {isRevoking ? "Revoking..." : "Revoke"}
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>Revoke admin access?</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          This will remove ordinary admin access for{" "}
+                          <span className="font-medium">{admin.email ?? admin.user_id}</span>. They
+                          will no longer be able to access admin features. This does not delete
+                          their account.
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel disabled={isRevoking}>Cancel</AlertDialogCancel>
+                        <AlertDialogAction
+                          onClick={(e) => {
+                            e.preventDefault();
+                            revokeAdminMutation.mutate(admin.user_id);
+                          }}
+                          disabled={isRevoking}
+                        >
+                          {isRevoking ? "Revoking..." : "Confirm revoke"}
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+      <Dialog
+        open={!!selectedOrderId}
+        onOpenChange={(open) => {
+          if (!open) setSelectedOrderId(null);
+        }}
+      >
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Order Details</DialogTitle>
+          </DialogHeader>
+          {orderDetailQuery.isLoading && (
+            <p className="text-sm text-muted-foreground">Loading details...</p>
+          )}
+          {orderDetailQuery.isError && (
+            <p className="text-sm text-destructive">
+              Failed to load details.{" "}
+              <button onClick={() => orderDetailQuery.refetch()}>Retry</button>
+            </p>
+          )}
+          {orderDetailQuery.data && (
+            <div className="grid gap-2 text-sm">
+              <div>
+                <strong>ID:</strong> {orderDetailQuery.data.id}
+              </div>
+              <div>
+                <strong>Customer:</strong>{" "}
+                {orderDetailQuery.data.customer_email ?? "Email unavailable"}
+              </div>
+              <div>
+                <strong>Status:</strong> {orderDetailQuery.data.status}
+              </div>
+              <div>
+                <strong>Payment Status:</strong> {orderDetailQuery.data.payment_status}
+              </div>
+              <div>
+                <strong>Payment Confirmed At:</strong>{" "}
+                {orderDetailQuery.data.payment_confirmed_at
+                  ? new Date(orderDetailQuery.data.payment_confirmed_at).toLocaleString()
+                  : "�"}
+              </div>
+              <div>
+                <strong>Confirmed By:</strong>{" "}
+                {orderDetailQuery.data.payment_confirmed_by_email ??
+                  orderDetailQuery.data.payment_confirmed_by ??
+                  "�"}
+              </div>
+              <div>
+                <strong>Date:</strong> {new Date(orderDetailQuery.data.created_at).toLocaleString()}
+              </div>
+              <div>
+                <strong>Shipping:</strong> {orderDetailQuery.data.shipping_address ?? "—"}
+              </div>
+              <div>
+                <strong>Items:</strong>
+                <ul className="mt-1 grid gap-1">
+                  {(Array.isArray(orderDetailQuery.data.items)
+                    ? orderDetailQuery.data.items
+                    : []
+                  ).map((raw, idx) => {
+                    const item =
+                      raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+                    const name =
+                      typeof item.product_name === "string" ? item.product_name : "Unknown product";
+                    const qty = Number(item.quantity ?? 0);
+                    const unit = Number(item.unit_price ?? 0);
+                    const color = typeof item.color === "string" ? item.color : null;
+                    return (
+                      <li key={idx} className="border rounded p-2">
+                        {name} x {qty} @ {money(unit)} = {money(qty * unit)}
+                        {color ? ` (${color})` : ""}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+              <div>
+                <strong>Subtotal:</strong> {money(Number(orderDetailQuery.data.subtotal))}
+              </div>
+              <div>
+                <strong>Discount:</strong> {money(Number(orderDetailQuery.data.discount))}
+              </div>
+              <div>
+                <strong>Total:</strong> {money(Number(orderDetailQuery.data.total))}
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

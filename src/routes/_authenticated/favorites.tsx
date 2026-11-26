@@ -1,9 +1,14 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { Heart } from "lucide-react";
 import { ProductCard } from "@/components/ProductCard";
+import { supabase } from "@/integrations/supabase/client";
 import { useFavorites, useStoreActions } from "@/lib/store";
 
 export const Route = createFileRoute("/_authenticated/favorites")({
+  beforeLoad: async () => {
+    const { data } = await supabase.auth.getUser();
+    if (!data.user) throw redirect({ to: "/auth" });
+  },
   head: () => ({
     meta: [
       { title: "Saved Fabrics — Fabrico" },
@@ -26,14 +31,33 @@ function Favorites() {
         <div className="py-16 text-center">
           <Heart className="mx-auto size-10 text-muted-foreground" />
           <p className="mt-3 font-bold">No favorites yet</p>
-          <Link to="/" className="mt-4 inline-flex rounded-full bg-primary px-5 py-2 text-sm font-bold text-primary-foreground">Explore fabrics</Link>
+          <Link
+            to="/"
+            className="mt-4 inline-flex rounded-full bg-primary px-5 py-2 text-sm font-bold text-primary-foreground"
+          >
+            Explore fabrics
+          </Link>
         </div>
       )}
       <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-5">
         {favs.map((f, i) => (
-          <ProductCard key={f.product_id} p={f.product} index={i} fav
-            onFav={() => toggleFavorite.mutate({ productId: f.product_id, on: false })}
-            onAdd={() => addToBag.mutate({ productId: f.product_id, quantity: 1, color: f.product.colors[0] })} />
+          <ProductCard
+            key={f.product_id}
+            p={f.product}
+            index={i}
+            fav
+            onFav={() =>
+              toggleFavorite.mutate({ productId: f.product_id, on: false, product: f.product })
+            }
+            onAdd={() =>
+              addToBag.mutate({
+                productId: f.product_id,
+                quantity: 1,
+                color: f.product.colors[0],
+                product: f.product,
+              })
+            }
+          />
         ))}
       </div>
     </div>

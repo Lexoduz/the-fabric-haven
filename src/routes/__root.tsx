@@ -15,6 +15,8 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 import { supabase } from "@/integrations/supabase/client";
 import { Toaster } from "@/components/ui/sonner";
 import { AppShell } from "@/components/AppShell";
+import { mergeGuestCartToUser, GUEST_CART_MERGE_PREFIX } from "@/lib/store";
+import { getStoredThemeMode, applyTheme } from "@/lib/theme";
 
 function NotFoundComponent() {
   return (
@@ -89,7 +91,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     links: [
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
-      { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" },
+      {
+        rel: "stylesheet",
+        href: "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap",
+      },
       { rel: "stylesheet", href: appCss },
       { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
     ],
@@ -101,9 +106,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 });
 
 function RootShell({ children }: { children: ReactNode }) {
+  const themeInitScript = `(function(){try{var k='gsf-theme';var m=localStorage.getItem(k);if(m!=='light'&&m!=='dark'&&m!=='system')m='system';var d=m==='dark'||(m==='system'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);var r=document.documentElement;r.classList.toggle('dark',d);r.dataset.themeMode=m;r.style.colorScheme=d?'dark':'light';}catch(e){}})();`;
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
         <HeadContent />
       </head>
       <body>
@@ -119,10 +126,31 @@ function RootComponent() {
   const router = useRouter();
 
   useEffect(() => {
-    const { data } = supabase.auth.onAuthStateChange((event) => {
+    applyTheme(getStoredThemeMode());
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY") {
+        if (router.state.location.pathname !== "/auth/reset") {
+          // replace avoids a history entry back to the token-bearing URL;
+          // ?recovery=1 tells the reset page a recovery session was just established.
+          void router.navigate({ to: "/auth/reset", search: { recovery: "1" }, replace: true });
+        }
+        return;
+      }
       if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
       router.invalidate();
-      if (event !== "SIGNED_OUT") queryClient.invalidateQueries();
+      if (event === "SIGNED_IN") {
+        queryClient.invalidateQueries();
+        const uid = session?.user?.id;
+        if (uid) {
+          const mergeKey = `${GUEST_CART_MERGE_PREFIX}${uid}`;
+          if (typeof window !== "undefined" && window.localStorage.getItem(mergeKey) === "1") {
+            return;
+          }
+          void mergeGuestCartToUser(uid).then((ok) => {
+            if (ok) queryClient.invalidateQueries({ queryKey: ["cart"] });
+          });
+        }
+      }
     });
     return () => data.subscription.unsubscribe();
   }, [router, queryClient]);

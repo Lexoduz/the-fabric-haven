@@ -9,8 +9,13 @@ import {
 } from "./ai/run-id.server";
 
 function userClient(token: string) {
-  const key = process.env["SUPABASE_PUBLISHABLE_KEY"]!;
-  return createClient<Database>(process.env["SUPABASE_URL"]!, key, {
+  const key =
+    process.env["VITE_SUPABASE_PUBLISHABLE_KEY"] || process.env["SUPABASE_PUBLISHABLE_KEY"]!;
+  const url = process.env["VITE_SUPABASE_URL"] || process.env["SUPABASE_URL"]!;
+  if (key.startsWith("sb_secret_")) {
+    throw new Error("[Supabase] Secret API key is not allowed for chat; use a publishable key.");
+  }
+  return createClient<Database>(url, key, {
     auth: { persistSession: false, autoRefreshToken: false, storage: undefined },
     global: {
       fetch: (input, init) => {
@@ -30,8 +35,15 @@ export async function handleChat(request: Request) {
   const { data: u } = await sb.auth.getUser(token);
   if (!u.user) return new Response("Unauthorized", { status: 401 });
 
-  const { messages, threadId } = (await request.json()) as { messages: UIMessage[]; threadId: string };
-  const { data: thread } = await sb.from("chat_threads").select("id, title").eq("id", threadId).maybeSingle();
+  const { messages, threadId } = (await request.json()) as {
+    messages: UIMessage[];
+    threadId: string;
+  };
+  const { data: thread } = await sb
+    .from("chat_threads")
+    .select("id, title")
+    .eq("id", threadId)
+    .maybeSingle();
   if (!thread) return new Response("Thread not found", { status: 404 });
 
   const apiKey = process.env["LOVABLE_API_KEY"];
@@ -41,27 +53,47 @@ export async function handleChat(request: Request) {
   const last = messages[messages.length - 1];
   if (last?.role === "user") {
     const { error } = await sb.from("chat_messages").upsert(
-      { thread_id: threadId, user_id: u.user.id, message_id: last.id, role: "user", parts: last.parts as unknown as Json },
+      {
+        thread_id: threadId,
+        user_id: u.user.id,
+        message_id: last.id,
+        role: "user",
+        parts: last.parts as unknown as Json,
+      },
       { onConflict: "thread_id,message_id" },
     );
     if (error) console.error("save user msg", error);
     if (thread.title === "New chat") {
-      const text = last.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ").trim();
-      await sb.from("chat_threads").update({ title: text.slice(0, 60) || "New chat", updated_at: new Date().toISOString() }).eq("id", threadId);
+      const text = last.parts
+        .map((p) => (p.type === "text" ? p.text : ""))
+        .join(" ")
+        .trim();
+      await sb
+        .from("chat_threads")
+        .update({ title: text.slice(0, 60) || "New chat", updated_at: new Date().toISOString() })
+        .eq("id", threadId);
     } else {
-      await sb.from("chat_threads").update({ updated_at: new Date().toISOString() }).eq("id", threadId);
+      await sb
+        .from("chat_threads")
+        .update({ updated_at: new Date().toISOString() })
+        .eq("id", threadId);
     }
   }
 
-  const { data: products } = await sb.from("products").select("name, slug, category, brand, price, unit, description");
+  const { data: products } = await sb
+    .from("products")
+    .select("name, slug, category, brand, price, unit, description");
   const catalog = (products ?? [])
-    .map((p) => `- ${p.name} (${p.category}, by ${p.brand}) ₦${p.price}/${p.unit} — link: /product/${p.slug} — ${p.description}`)
+    .map(
+      (p) =>
+        `- ${p.name} (${p.category}, by ${p.brand}) ₦${p.price}/${p.unit} — link: /product/${p.slug} — ${p.description}`,
+    )
     .join("\n");
 
   const instructions = `You are Spool, the friendly fabric expert for the Fabrico online fabric store.
 Help customers choose fabrics, calculate yardage, explain fibers, care and sewing tips, and recommend products from the catalog.
 When recommending a product, include a markdown link to it using its link path. Keep answers concise and warm.
-Shipping/policy: orders are placed from the bag; 10% off bags of ₦50 or more.
+Shipping/policy: orders are placed from the bag.
 Catalog:
 ${catalog}`;
 
@@ -95,7 +127,13 @@ ${catalog}`;
       sendReasoning: true,
       onFinish: async ({ responseMessage }) => {
         const { error } = await sb.from("chat_messages").upsert(
-          { thread_id: threadId, user_id: u.user!.id, message_id: responseMessage.id, role: "assistant", parts: responseMessage.parts as unknown as Json },
+          {
+            thread_id: threadId,
+            user_id: u.user!.id,
+            message_id: responseMessage.id,
+            role: "assistant",
+            parts: responseMessage.parts as unknown as Json,
+          },
           { onConflict: "thread_id,message_id" },
         );
         if (error) console.error("save assistant msg", error);

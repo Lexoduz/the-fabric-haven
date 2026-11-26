@@ -3,13 +3,19 @@ import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
 function bagTotals(subtotal: number) {
-  const discount = subtotal >= 50 ? Math.round(subtotal * 0.1 * 100) / 100 : 0;
-  return { subtotal, discount, total: Math.round((subtotal - discount) * 100) / 100 };
+  const discount = 0;
+  return { subtotal, discount, total: Math.round(subtotal * 100) / 100 };
 }
 
 function userClient(token: string) {
-  const key = process.env["SUPABASE_PUBLISHABLE_KEY"]!;
-  const url = process.env["SUPABASE_URL"]!;
+  const key =
+    process.env["VITE_SUPABASE_PUBLISHABLE_KEY"] || process.env["SUPABASE_PUBLISHABLE_KEY"]!;
+  const url = process.env["VITE_SUPABASE_URL"] || process.env["SUPABASE_URL"]!;
+  if (key.startsWith("sb_secret_")) {
+    throw new Error(
+      "[Supabase] Secret API key is not allowed for checkout; use a publishable key.",
+    );
+  }
   return createClient<Database>(url, key, {
     auth: { persistSession: false, autoRefreshToken: false, storage: undefined },
     global: {
@@ -39,8 +45,15 @@ async function handleCheckout(request: Request): Promise<Response> {
   const token = rawAuth.replace(/^Bearer\s+/i, "").trim();
   if (!token) return jsonError("Unauthorized", 401);
 
-  if (!process.env["SUPABASE_URL"] || !process.env["SUPABASE_PUBLISHABLE_KEY"]) {
-    console.error("[checkout] missing Supabase env");
+  const supabaseUrl = process.env["VITE_SUPABASE_URL"] || process.env["SUPABASE_URL"];
+  const supabaseKey =
+    process.env["VITE_SUPABASE_PUBLISHABLE_KEY"] || process.env["SUPABASE_PUBLISHABLE_KEY"];
+  if (!supabaseUrl || !supabaseKey) {
+    console.error("[checkout] missing Supabase publishable env");
+    return jsonError("Server not configured", 500);
+  }
+  if (supabaseKey.startsWith("sb_secret_")) {
+    console.error("[checkout] invalid Supabase key configuration");
     return jsonError("Server not configured", 500);
   }
 
@@ -84,8 +97,10 @@ async function handleCheckout(request: Request): Promise<Response> {
 
   if (typeof addressRaw !== "string") return jsonError("shipping_address must be a string", 400);
   const shipping_address = addressRaw.trim();
-  if (shipping_address.length < 10) return jsonError("shipping_address must be at least 10 characters", 400);
-  if (shipping_address.length > 500) return jsonError("shipping_address must be at most 500 characters", 400);
+  if (shipping_address.length < 10)
+    return jsonError("shipping_address must be at least 10 characters", 400);
+  if (shipping_address.length > 500)
+    return jsonError("shipping_address must be at most 500 characters", 400);
 
   const seen = new Set<string>();
   const validatedItems: Array<{ product_id: string; quantity: number; color: string | null }> = [];
@@ -140,7 +155,12 @@ async function handleCheckout(request: Request): Promise<Response> {
   }
 
   const productMap = new Map<string, { id: string; price: number; name: string; slug: string }>();
-  for (const p of (products ?? []) as Array<{ id: string; price: unknown; name: string; slug: string }>) {
+  for (const p of (products ?? []) as Array<{
+    id: string;
+    price: unknown;
+    name: string;
+    slug: string;
+  }>) {
     productMap.set(p.id, { id: p.id, price: Number(p.price), name: p.name, slug: p.slug });
   }
 
@@ -162,7 +182,13 @@ async function handleCheckout(request: Request): Promise<Response> {
 
   const serverItems = validatedItems.map((it) => {
     const prod = productMap.get(it.product_id)!;
-    return { name: prod.name, slug: prod.slug, price: prod.price, quantity: it.quantity, color: it.color };
+    return {
+      name: prod.name,
+      slug: prod.slug,
+      price: prod.price,
+      quantity: it.quantity,
+      color: it.color,
+    };
   });
 
   const { data: order, error: orderErr } = await sbUser
@@ -173,6 +199,7 @@ async function handleCheckout(request: Request): Promise<Response> {
       discount: t.discount,
       total: t.total,
       shipping_address,
+      payment_status: "unpaid",
       items: serverItems as unknown as Database["public"]["Tables"]["orders"]["Insert"]["items"],
     })
     .select("id")
@@ -233,7 +260,11 @@ async function handleCheckout(request: Request): Promise<Response> {
   } catch (err) {
     console.error(
       "[checkout] exception while clearing cart after order saved",
-      JSON.stringify({ orderId, productCount: productIds.length, message: err instanceof Error ? err.message : "unknown" }),
+      JSON.stringify({
+        orderId,
+        productCount: productIds.length,
+        message: err instanceof Error ? err.message : "unknown",
+      }),
     );
   }
 
