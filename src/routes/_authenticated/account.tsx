@@ -10,6 +10,7 @@ export const Route = createFileRoute("/_authenticated/account")({
   beforeLoad: async () => {
     const { data } = await supabase.auth.getUser();
     if (!data.user) throw redirect({ to: "/auth" });
+    return { userId: data.user.id };
   },
   head: () => ({
     meta: [

@@ -10,7 +10,7 @@ const productPayload = z.object({
   category: z.string().trim().min(1).max(100),
   description: z.string().trim().max(2000).optional().nullable(),
   price: z.number().finite().nonnegative().int(),
-  unit: z.string().trim().max(50).optional().nullable(),
+  unit: z.string().trim().max(50).optional(),
   colors: z.array(z.string()).optional(),
   image_url: z.string().trim().max(1000).optional().nullable(),
   rating: z.number().finite().optional().nullable(),
@@ -29,7 +29,20 @@ export const saveProduct = createServerFn({ method: "POST" })
       .maybeSingle();
     if (adminErr || !adminRow) throw new Error("Unauthorized: administrator access required.");
 
-    const { id, ...payload } = data;
+    const { id, ...input } = data;
+    const payload = {
+      slug: input.slug,
+      name: input.name,
+      category: input.category,
+      price: input.price,
+      ...(input.brand !== undefined ? { brand: input.brand } : {}),
+      ...(input.description !== undefined ? { description: input.description } : {}),
+      ...(input.unit !== undefined ? { unit: input.unit } : {}),
+      ...(input.colors !== undefined ? { colors: input.colors } : {}),
+      ...(input.image_url !== undefined ? { image_url: input.image_url } : {}),
+      ...(input.rating !== undefined ? { rating: input.rating } : {}),
+      ...(input.reviews !== undefined ? { reviews: input.reviews } : {}),
+    };
     if (id) {
       const { error } = await supabase.from("products").update(payload).eq("id", id);
       if (error) throw new Error(error.message);
@@ -41,5 +54,5 @@ export const saveProduct = createServerFn({ method: "POST" })
       .select("id")
       .single();
     if (error) throw new Error(error.message);
-    return { id: row.id as string };
+    return { id: row.id };
   });

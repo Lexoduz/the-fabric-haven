@@ -40,7 +40,8 @@ function ProductPage() {
   const { slug } = Route.useParams();
   const router = useRouter();
   const { data: products } = useSuspenseQuery(productsQuery);
-  const p = products.find((x) => x.slug === slug)!;
+  const p = products.find((x) => x.slug === slug);
+  if (!p) throw notFound();
   const { user } = useSession();
   const { data: favs } = useFavorites(user?.id);
   const { addToBag, toggleFavorite } = useStoreActions(user?.id);
@@ -241,7 +242,7 @@ function ProductPage() {
                       productId: p.id,
                       rating: reviewRating,
                       comment: reviewComment,
-                      authorName: user.user_metadata?.full_name || user.email || "Customer",
+                      authorName: user.user_metadata?.["full_name"] || user.email || "Customer",
                     },
                     {
                       onSuccess: () => {

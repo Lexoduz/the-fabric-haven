@@ -53,7 +53,7 @@ function Favorites() {
               addToBag.mutate({
                 productId: f.product_id,
                 quantity: 1,
-                color: f.product.colors[0],
+                color: f.product.colors[0] ?? null,
                 product: f.product,
               })
             }

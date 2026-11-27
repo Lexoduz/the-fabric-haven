@@ -22,10 +22,12 @@ export const placeOrder = createServerFn({ method: "POST" })
       .in("id", data.cartItemIds)
       .eq("saved_for_later", false);
     if (error) throw new Error(error.message);
-    const items = (rows ?? []).filter((r) => r.product);
+    const items = (rows ?? []).flatMap((row) =>
+      row.product ? [{ ...row, product: row.product }] : [],
+    );
     if (items.length === 0) throw new Error("Your bag is empty");
 
-    const sub = items.reduce((s, i) => s + Number(i.product!.price) * i.quantity, 0);
+    const sub = items.reduce((s, i) => s + Number(i.product.price) * i.quantity, 0);
     const t = bagTotals(Math.round(sub * 100) / 100);
 
     const { error: insErr } = await supabase.from("orders").insert({
@@ -34,11 +36,10 @@ export const placeOrder = createServerFn({ method: "POST" })
       discount: 0,
       total: t.total,
       shipping_address: data.address,
-      payment_status: "unpaid",
       items: items.map((i) => ({
-        name: i.product!.name,
-        slug: i.product!.slug,
-        price: Number(i.product!.price),
+        name: i.product.name,
+        slug: i.product.slug,
+        price: Number(i.product.price),
         quantity: i.quantity,
         color: i.color,
       })),
