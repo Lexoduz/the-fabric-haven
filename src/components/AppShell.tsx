@@ -50,7 +50,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     staleTime: 5 * 60 * 1000,
   });
   const count = cart?.filter((c) => !c.saved_for_later).reduce((s, c) => s + c.quantity, 0) ?? 0;
-  const inChat = pathname.startsWith("/chat");
   const { mode, setMode } = useThemeMode();
 
   const cycleTheme = () => {
@@ -162,7 +161,6 @@ export function AppShell({ children }: { children: ReactNode }) {
         )}
       </footer>
 
-      {!inChat && (
         <div className="fixed bottom-32 right-3 z-40 flex flex-col items-end gap-2 md:bottom-8 md:right-8 md:gap-3">
           {/* WhatsApp chat button -- opens WhatsApp in a new tab with a pre-filled message */}
           <a
@@ -185,7 +183,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Phone className="size-6" />
           </a>
         </div>
-      )}
 
       <nav className="fixed inset-x-3 bottom-4 z-30 flex items-center justify-around rounded-3xl bg-card px-2 py-2 shadow-soft md:hidden">
         {nav.map((n) => {
