@@ -41,9 +41,11 @@ function safeMessage(error: unknown, fallback: string): string {
 // Server-side only: log stage and safe metadata (no secrets/PII/tokens/headers/full objects).
 function logAdminFailure(stage: string, error: unknown): void {
   const err = error && typeof error === "object" ? (error as Record<string, unknown>) : undefined;
+  const errorCode = err?.["code"];
+  const errorStatus = err?.["status"];
   const code =
-    typeof err?.code === "string" || typeof err?.code === "number" ? err.code : undefined;
-  const status = typeof err?.status === "number" ? err.status : undefined;
+    typeof errorCode === "string" || typeof errorCode === "number" ? errorCode : undefined;
+  const status = typeof errorStatus === "number" ? errorStatus : undefined;
   console.error("[admin]", { stage, code, status });
 }
 
@@ -53,6 +55,9 @@ async function getAdminClient() {
 }
 
 async function requirePrincipalCaller(callerUserId: string) {
+  if (callerUserId !== PRINCIPAL_ADMIN_USER_ID) {
+    throw new Error("Unauthorized: principal administrator access required.");
+  }
   let supabaseAdmin: Awaited<ReturnType<typeof getAdminClient>>;
   try {
     supabaseAdmin = await getAdminClient();
@@ -63,14 +68,14 @@ async function requirePrincipalCaller(callerUserId: string) {
 
   const { data, error } = await supabaseAdmin
     .from("admin_users")
-    .select("role")
+    .select("user_id")
     .eq("user_id", callerUserId)
     .maybeSingle();
   if (error) {
     logAdminFailure("principal_verification", error);
     throw new Error("Unable to verify principal administrator access.");
   }
-  if (!data || data.role !== "principal_admin") {
+  if (!data) {
     throw new Error("Unauthorized: principal administrator access required.");
   }
   return supabaseAdmin;
@@ -128,20 +133,19 @@ export const listAdminUsers = createServerFn({ method: "GET" })
       const supabaseAdmin = await requirePrincipalCaller(callerUserId);
       const { data, error } = await supabaseAdmin
         .from("admin_users")
-        .select("user_id, role, created_at")
-        .eq("role", "admin")
+        .select("user_id, created_at")
         .order("created_at", { ascending: true });
       if (error) {
         logAdminFailure("ordinary_admin_query", error);
         throw new Error("Unable to load the ordinary admin list.");
       }
-      const rows = data ?? [];
+      const rows = (data ?? []).filter((row) => row.user_id !== PRINCIPAL_ADMIN_USER_ID);
       const admins = await Promise.all(
         rows.map(async (row) => ({
-          user_id: row.user_id as string,
-          role: row.role as string,
-          created_at: row.created_at as string,
-          email: await resolveUserEmailById(supabaseAdmin, row.user_id as string),
+          user_id: row.user_id,
+          role: "admin",
+          created_at: row.created_at,
+          email: await resolveUserEmailById(supabaseAdmin, row.user_id),
         })),
       );
       return { admins };
@@ -186,22 +190,19 @@ export const addOrdinaryAdminByEmail = createServerFn({ method: "POST" })
 
       const { data: existing, error: existingError } = await supabaseAdmin
         .from("admin_users")
-        .select("user_id, role")
+        .select("user_id")
         .eq("user_id", targetUserId)
         .maybeSingle();
       if (existingError) {
         throw new Error("Unable to verify the user's admin status.");
       }
-      if (existing?.role === "admin") {
+      if (existing) {
         throw new Error("This user is already an ordinary admin.");
-      }
-      if (existing?.role === "principal_admin") {
-        throw new Error("The principal administrator account cannot be modified.");
       }
 
       const { error: insertError } = await supabaseAdmin
         .from("admin_users")
-        .insert({ user_id: targetUserId, role: "admin" });
+        .insert({ user_id: targetUserId });
       if (insertError) {
         if (isUniqueViolation(insertError)) {
           throw new Error("This user is already an ordinary admin.");
@@ -235,7 +236,6 @@ export const revokeOrdinaryAdmin = createServerFn({ method: "POST" })
         .from("admin_users")
         .delete()
         .eq("user_id", targetUserId)
-        .eq("role", "admin")
         .select("user_id");
       if (error) {
         throw new Error("Unable to revoke admin access.");

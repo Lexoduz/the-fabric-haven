@@ -23,13 +23,10 @@ import {
   listAdminUsers,
   revokeOrdinaryAdmin,
 } from "@/lib/admin.functions";
-import { confirmOrderPayment, getAdminOrder, listAdminOrders } from "@/lib/admin-orders.functions";
+import { getAdminOrder, listAdminOrders } from "@/lib/admin-orders.functions";
 import { saveProduct } from "@/lib/admin-products.functions";
-import type {
-  AdminOrderDetail,
-  AdminOrderSummary,
-  ConfirmOrderPaymentResult,
-} from "@/lib/admin-orders.functions";
+
+const PRINCIPAL_ADMIN_USER_ID = "ffc2624a-3811-493a-b7e4-fc53918c68ff";
 
 export const Route = createFileRoute("/_authenticated/admin")({
   ssr: false,
@@ -38,11 +35,14 @@ export const Route = createFileRoute("/_authenticated/admin")({
     if (!userData.user) throw redirect({ to: "/auth" });
     const { data: adminRow, error } = await supabase
       .from("admin_users")
-      .select("user_id, role")
+      .select("user_id")
       .eq("user_id", userData.user.id)
       .maybeSingle();
     if (error || !adminRow) throw redirect({ to: "/" });
-    return { userId: userData.user.id, adminRole: adminRow.role as string };
+    return {
+      userId: userData.user.id,
+      adminRole: userData.user.id === PRINCIPAL_ADMIN_USER_ID ? "principal_admin" : "admin",
+    };
   },
   component: AdminPage,
 });
@@ -81,13 +81,22 @@ function AdminPage() {
 
   const saveMutation = useMutation({
     mutationFn: async (payload: Partial<Product>) => {
-      if (editing?.id) {
-        const { error } = await supabase.from("products").update(payload).eq("id", editing.id);
-        if (error) throw error;
-      } else {
-        const { error } = await supabase.from("products").insert(payload);
-        if (error) throw error;
-      }
+      const id = payload.id ?? editing?.id;
+      const input = {
+        ...(id ? { id } : {}),
+        slug: payload.slug ?? "",
+        name: payload.name ?? "",
+        category: payload.category ?? "",
+        price: payload.price ?? 0,
+        ...(payload.brand !== undefined ? { brand: payload.brand } : {}),
+        ...(payload.description !== undefined ? { description: payload.description } : {}),
+        ...(payload.unit !== undefined ? { unit: payload.unit } : {}),
+        colors: payload.colors ?? colors,
+        ...(payload.image_url !== undefined ? { image_url: payload.image_url } : {}),
+        ...(payload.rating !== undefined ? { rating: payload.rating } : {}),
+        ...(payload.reviews !== undefined ? { reviews: payload.reviews } : {}),
+      };
+      await saveProduct({ data: input });
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin-products"] });
@@ -163,22 +172,14 @@ function AdminPage() {
       }),
   });
 
-  const confirmPaymentMutation = useMutation({
-    mutationFn: async (orderId: string) => confirmOrderPayment({ data: { orderId } }),
-    onSuccess: (result: ConfirmOrderPaymentResult) => {
-      qc.invalidateQueries({ queryKey: ["admin-orders"] });
-      if (selectedOrderId) qc.invalidateQueries({ queryKey: ["admin-order", selectedOrderId] });
-      toast.success(result.already_confirmed ? "Payment already confirmed." : "Payment confirmed.");
-    },
-    onError: (err: unknown) =>
-      toast.error(err instanceof Error ? err.message : "Unable to confirm payment."),
-  });
-
   const orders = ordersQuery.data?.orders ?? [];
 
   const orderDetailQuery = useQuery({
     queryKey: ["admin-order", selectedOrderId],
-    queryFn: async () => getAdminOrder({ data: { orderId: selectedOrderId! } }),
+    queryFn: async () => {
+      if (!selectedOrderId) throw new Error("Select an order first.");
+      return getAdminOrder({ data: { orderId: selectedOrderId } });
+    },
     enabled: !!selectedOrderId,
   });
 
@@ -358,16 +359,6 @@ function AdminPage() {
                         >
                           View Details
                         </button>
-                        {order.payment_status === "unpaid" && (
-                          <button
-                            type="button"
-                            className="inline-flex items-center justify-center rounded-md border border-green-700 bg-green-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
-                            onClick={() => confirmPaymentMutation.mutate(order.id)}
-                            disabled={confirmPaymentMutation.isPending}
-                          >
-                            Confirm Payment
-                          </button>
-                        )}
                       </div>
                     </td>
                   </tr>
@@ -685,21 +676,6 @@ function AdminPage() {
                 <strong>Status:</strong> {orderDetailQuery.data.status}
               </div>
               <div>
-                <strong>Payment Status:</strong> {orderDetailQuery.data.payment_status}
-              </div>
-              <div>
-                <strong>Payment Confirmed At:</strong>{" "}
-                {orderDetailQuery.data.payment_confirmed_at
-                  ? new Date(orderDetailQuery.data.payment_confirmed_at).toLocaleString()
-                  : "�"}
-              </div>
-              <div>
-                <strong>Confirmed By:</strong>{" "}
-                {orderDetailQuery.data.payment_confirmed_by_email ??
-                  orderDetailQuery.data.payment_confirmed_by ??
-                  "�"}
-              </div>
-              <div>
                 <strong>Date:</strong> {new Date(orderDetailQuery.data.created_at).toLocaleString()}
               </div>
               <div>
@@ -713,12 +689,14 @@ function AdminPage() {
                     : []
                   ).map((raw, idx) => {
                     const item =
-                      raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+                      raw && typeof raw === "object" && !Array.isArray(raw)
+                        ? (raw as Record<string, unknown>)
+                        : {};
                     const name =
-                      typeof item.product_name === "string" ? item.product_name : "Unknown product";
-                    const qty = Number(item.quantity ?? 0);
-                    const unit = Number(item.unit_price ?? 0);
-                    const color = typeof item.color === "string" ? item.color : null;
+                      typeof item["name"] === "string" ? item["name"] : "Unknown product";
+                    const qty = Number(item["quantity"] ?? 0);
+                    const unit = Number(item["price"] ?? 0);
+                    const color = typeof item["color"] === "string" ? item["color"] : null;
                     return (
                       <li key={idx} className="border rounded p-2">
                         {name} x {qty} @ {money(unit)} = {money(qty * unit)}

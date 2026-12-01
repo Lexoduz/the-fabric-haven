@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
-import type { Database } from "@/integrations/supabase/types";
+import type { Database, Json } from "@/integrations/supabase/types";
 
 function bagTotals(subtotal: number) {
   const discount = 0;
@@ -88,8 +88,8 @@ async function handleCheckout(request: Request): Promise<Response> {
     return jsonError("Missing required fields", 400);
   }
 
-  const itemsRaw = obj.items;
-  const addressRaw = obj.shipping_address;
+  const itemsRaw = obj["items"];
+  const addressRaw = obj["shipping_address"];
 
   if (!Array.isArray(itemsRaw)) return jsonError("items must be an array", 400);
   if (itemsRaw.length === 0) return jsonError("items must not be empty", 400);
@@ -107,6 +107,7 @@ async function handleCheckout(request: Request): Promise<Response> {
 
   for (let idx = 0; idx < itemsRaw.length; idx++) {
     const entry = itemsRaw[idx];
+    if (entry === undefined) return jsonError(`items[${idx}] is missing`, 400);
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
       return jsonError(`items[${idx}] must be an object`, 400);
     }
@@ -118,9 +119,9 @@ async function handleCheckout(request: Request): Promise<Response> {
     if (!("product_id" in rec) || !("quantity" in rec)) {
       return jsonError(`items[${idx}] missing product_id or quantity`, 400);
     }
-    const pid = rec.product_id;
-    const qty = rec.quantity;
-    const colorRaw = rec.color;
+    const pid = rec["product_id"];
+    const qty = rec["quantity"];
+    const colorRaw = rec["color"];
     if (typeof pid !== "string" || !isUuid(pid)) {
       return jsonError(`items[${idx}].product_id is invalid`, 400);
     }
@@ -172,22 +173,27 @@ async function handleCheckout(request: Request): Promise<Response> {
     }
   }
 
-  let rawSubtotal = 0;
-  for (const it of validatedItems) {
-    const prod = productMap.get(it.product_id)!;
-    rawSubtotal += prod.price * it.quantity;
+  const resolvedItems = validatedItems.flatMap((item) => {
+    const product = productMap.get(item.product_id);
+    return product ? [{ item, product }] : [];
+  });
+  if (resolvedItems.length !== validatedItems.length) {
+    return jsonError("Some products not found", 400);
   }
+  const rawSubtotal = resolvedItems.reduce(
+    (sum, entry) => sum + entry.product.price * entry.item.quantity,
+    0,
+  );
   const subtotal = Math.round(rawSubtotal * 100) / 100;
   const t = bagTotals(subtotal);
 
-  const serverItems = validatedItems.map((it) => {
-    const prod = productMap.get(it.product_id)!;
+  const serverItems: Json[] = resolvedItems.map(({ item, product }) => {
     return {
-      name: prod.name,
-      slug: prod.slug,
-      price: prod.price,
-      quantity: it.quantity,
-      color: it.color,
+      name: product.name,
+      slug: product.slug,
+      price: product.price,
+      quantity: item.quantity,
+      color: item.color,
     };
   });
 
@@ -199,8 +205,7 @@ async function handleCheckout(request: Request): Promise<Response> {
       discount: t.discount,
       total: t.total,
       shipping_address,
-      payment_status: "unpaid",
-      items: serverItems as unknown as Database["public"]["Tables"]["orders"]["Insert"]["items"],
+      items: serverItems,
     })
     .select("id")
     .single();

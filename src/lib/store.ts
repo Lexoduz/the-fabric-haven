@@ -155,12 +155,13 @@ export async function mergeGuestCartToUser(userId: string): Promise<boolean> {
       const mergedDemo = [...loadDemoGuestCart()];
       for (const d of demoItems) {
         const idx = mergedDemo.findIndex((x) => x.productId === d.productId);
-        if (idx >= 0) {
+        const existingItem = mergedDemo[idx];
+        if (existingItem) {
           mergedDemo[idx] = {
-            ...mergedDemo[idx],
-            quantity: mergedDemo[idx].quantity + d.quantity,
-            color: d.color ?? mergedDemo[idx].color ?? null,
-            product: d.product ?? mergedDemo[idx].product,
+            ...existingItem,
+            quantity: existingItem.quantity + d.quantity,
+            color: d.color ?? existingItem.color ?? null,
+            product: d.product ?? existingItem.product,
           };
         } else {
           mergedDemo.push(d);
@@ -353,7 +354,7 @@ export function useCart(userId?: string) {
     };
   }, []);
 
-  return useQuery({
+  return useQuery<CartRow[]>({
     queryKey: ["cart", userId ?? "guest"],
     queryFn: async () => {
       if (userId) {
@@ -362,16 +363,24 @@ export function useCart(userId?: string) {
           .select("id, quantity, color, saved_for_later, product:products(*)")
           .order("created_at");
         if (error) throw error;
-        const rows = data as unknown as CartRow[];
-        return Promise.all(
-          rows.map(async (r) => ({
-            ...r,
-            product: (await withSignedProductImages([r.product]))[0],
-          })),
+        const rows = data ?? [];
+        const signedRows = await Promise.all(
+          rows.map(async (row): Promise<CartRow | null> => {
+            if (!row.product) return null;
+            const [product] = await withSignedProductImages([row.product]);
+            if (!product) return null;
+            return {
+              id: row.id,
+              quantity: row.quantity,
+              color: row.color,
+              saved_for_later: row.saved_for_later,
+              product,
+            };
+          }),
         );
+        return signedRows.filter((row): row is CartRow => row !== null);
       }
-      const items = loadGuestCart();
-      return items;
+      return loadGuestCart();
     },
   });
 }
@@ -385,9 +394,17 @@ export function useFavorites(userId?: string) {
         .from("favorites")
         .select("product_id, product:products(*)");
       if (error) throw error;
-      const rows = data as unknown as { product_id: string; product: Product }[];
-      return Promise.all(
-        rows.map(async (r) => ({ ...r, product: (await withSignedProductImages([r.product]))[0] })),
+      const rows = data ?? [];
+      const signedRows = await Promise.all(
+        rows.map(async (row): Promise<{ product_id: string; product: Product } | null> => {
+          if (!row.product) return null;
+          const [product] = await withSignedProductImages([row.product]);
+          if (!product) return null;
+          return { product_id: row.product_id, product };
+        }),
+      );
+      return signedRows.filter(
+        (row): row is { product_id: string; product: Product } => row !== null,
       );
     },
   });
@@ -423,8 +440,9 @@ export function useStoreActions(userId?: string) {
       if (!userId) {
         const cart = loadGuestCart();
         // Check if adding different product
-        if (cart.length > 0) {
-          const existingProductId = cart[0].productId;
+        const firstItem = cart[0];
+        if (firstItem) {
+          const existingProductId = firstItem.productId;
           if (existingProductId !== v.productId) {
             toast.error("Guest can only order one product", {
               description: "Please sign up or log in to add different products.",
@@ -594,23 +612,15 @@ export function useStoreActions(userId?: string) {
         throw new Error("Guest checkout via WhatsApp only");
       }
       need();
-      await placeOrder({
+      return placeOrder({
         data: {
           cartItemIds: v.items.map((i) => i.id),
           address: v.address,
         },
       });
     },
-    onSuccess: (data) => {
-      if ((data as { cartCleared?: boolean; warning?: string })?.cartCleared === false) {
-        toast.success("Order placed!", {
-          description:
-            (data as { warning?: string }).warning ??
-            "Order saved but cart could not be cleared. Please refresh.",
-        });
-      } else {
-        toast.success("Order placed!");
-      }
+    onSuccess: () => {
+      toast.success("Order placed!");
       refresh();
     },
     onError: (e: Error) => {
@@ -627,50 +637,24 @@ export function useStoreActions(userId?: string) {
   return { addToBag, updateItem, removeItem, toggleFavorite, checkout };
 }
 
-export function useProductReviews(productId: string, userId?: string) {
-  const publishedReviews = useQuery({
-    queryKey: ["product-reviews", productId, "published"],
-    enabled: !!productId,
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("product_reviews")
-        .select("id, product_id, user_id, rating, comment, author_name, created_at")
-        .eq("product_id", productId)
-        .eq("status", "published")
-        .order("created_at", { ascending: false });
+export type ProductReview = {
+  id: string;
+  author_name: string;
+  created_at: string;
+  rating: number;
+  comment: string;
+};
 
-      if (error) throw error;
-      return data;
-    },
-  });
-
-  const ownReview = useQuery({
-    queryKey: ["product-reviews", productId, "own", userId],
-    enabled: !!productId && !!userId,
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("product_reviews")
-        .select("id, product_id, user_id, rating, comment, author_name, created_at")
-        .eq("product_id", productId)
-        .eq("user_id", userId!)
-        .maybeSingle();
-
-      if (error) throw error;
-      return data;
-    },
-  });
-
+export function useProductReviews(_productId: string, _userId?: string) {
   return {
-    reviews: publishedReviews.data ?? [],
-    ownReview: ownReview.data ?? null,
-    isLoading: publishedReviews.isLoading || ownReview.isLoading,
-    error: publishedReviews.error ?? ownReview.error,
+    reviews: [] as ProductReview[],
+    ownReview: null as ProductReview | null,
+    isLoading: false,
+    error: null,
   };
 }
 
 export function useSubmitProductReview(userId?: string) {
-  const qc = useQueryClient();
-
   return useMutation({
     mutationFn: async (review: {
       productId: string;
@@ -696,27 +680,7 @@ export function useSubmitProductReview(userId?: string) {
         throw new Error("Your review must contain between 1 and 2,000 characters.");
       }
 
-      const { error } = await supabase.from("product_reviews").insert({
-        product_id: review.productId,
-        user_id: userId,
-        rating: review.rating,
-        comment,
-        author_name: review.authorName?.trim().slice(0, 80) || "Customer",
-      });
-
-      if (error?.code === "23505") {
-        throw new Error("You have already reviewed this product.");
-      }
-
-      if (error) throw error;
-    },
-
-    onSuccess: (_data, variables) => {
-      toast.success("Your review has been submitted.");
-      qc.invalidateQueries({
-        queryKey: ["product-reviews", variables.productId],
-      });
-      qc.invalidateQueries({ queryKey: ["products"] });
+      throw new Error("Customer reviews are not available right now.");
     },
 
     onError: (error: Error) => {

@@ -28,7 +28,7 @@ export function applyTheme(mode: ThemeMode) {
   if (typeof document === "undefined") return;
   const resolved = resolveTheme(mode);
   document.documentElement.classList.toggle("dark", resolved === "dark");
-  document.documentElement.dataset.themeMode = mode;
+  document.documentElement.dataset["themeMode"] = mode;
   document.documentElement.style.colorScheme = resolved;
 }
 

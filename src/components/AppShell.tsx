@@ -37,11 +37,11 @@ export function AppShell({ children }: { children: ReactNode }) {
       try {
         const { data, error } = await supabase
           .from("admin_users")
-          .select("role")
+          .select("user_id")
           .eq("user_id", user.id)
           .maybeSingle();
         if (error) return false;
-        return data?.role === "principal_admin" || data?.role === "admin";
+        return Boolean(data);
       } catch {
         return false;
       }
