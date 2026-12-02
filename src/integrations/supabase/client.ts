@@ -54,12 +54,11 @@ function resolveSupabaseConfig(): { url: string; key: string } {
     return { url: viteUrl, key: viteKey };
   }
 
-  // SSR: prefer VITE_* (keeps a single project), fall back to server publishable
-  // vars only. Never use service-role/secret keys for this shared client.
-  const url = viteUrl || (typeof process !== "undefined" ? process.env["SUPABASE_URL"] : undefined);
-  const key =
-    viteKey ||
-    (typeof process !== "undefined" ? process.env["SUPABASE_PUBLISHABLE_KEY"] : undefined);
+ // SSR: use Vite-injected VITE_* only. These are inlined at build time for both
+ // browser and SSR bundles, so no process.env fallback is needed (and process.env
+ // is unavailable on Cloudflare Workers).
+ const url = viteUrl;
+ const key = viteKey;
 
   if (!url || !key) {
     const missing = [

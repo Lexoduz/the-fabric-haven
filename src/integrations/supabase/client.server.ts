@@ -5,6 +5,7 @@
 //   const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "./types";
+import { env } from "cloudflare:workers";
 
 function assertServerOnly(): void {
   if (typeof window !== "undefined") {
@@ -47,11 +48,11 @@ function createSupabaseAdminClient() {
     throw new Error("[Supabase] Server environment unavailable for admin client.");
   }
 
-  const SUPABASE_URL = process.env["SUPABASE_URL"];
-  const SUPABASE_SERVICE_ROLE_KEY = process.env["SUPABASE_SERVICE_ROLE_KEY"];
+ const SUPABASE_URL = env.SUPABASE_URL;
+ const SUPABASE_SERVICE_ROLE_KEY = env.SUPABASE_SERVICE_ROLE_KEY;
 
   // Defense-in-depth: never read a Vite/browser-exposed variable for service role.
-  const leakedViteKey = process.env["VITE_SUPABASE_SERVICE_ROLE_KEY"];
+ const leakedViteKey = env.VITE_SUPABASE_SERVICE_ROLE_KEY;
   if (leakedViteKey) {
     throw new Error(
       "[Supabase] VITE_SUPABASE_SERVICE_ROLE_KEY is set. Service-role keys must not use the VITE_ prefix (Vite can expose VITE_* to clients). Remove it.",
@@ -88,3 +89,8 @@ export const supabaseAdmin = new Proxy({} as ReturnType<typeof createSupabaseAdm
     return Reflect.get(_supabaseAdmin, prop, receiver);
   },
 });
+
+
+
+
+

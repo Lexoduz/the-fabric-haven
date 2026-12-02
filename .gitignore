@@ -34,3 +34,6 @@ dist-ssr
 .env
 .env.*
 !.env.example
+
+# Cloudflare generated types
+worker-configuration.d.ts

@@ -2,7 +2,6 @@ import { createFileRoute, Outlet, useChildMatches, useNavigate } from "@tanstack
 import { useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { lovable } from "@/integrations/lovable";
 import hero from "@/assets/hero-silk.png";
 import { mergeGuestCartToUser } from "@/lib/store";
 import { useQueryClient } from "@tanstack/react-query";
@@ -87,20 +86,17 @@ function AuthPage() {
     }
   }
 
-  async function google() {
-    const r = await lovable.auth.signInWithOAuth("google", {
-      redirect_uri: window.location.origin,
-    });
-    if (r.error) {
-      toast.error(r.error.message);
-      return;
-    }
-    if (r.redirected) return;
-    const { data } = await supabase.auth.getSession();
-    if (data.session?.user?.id) await mergeGuestCartToUser(data.session.user.id);
-    qc.invalidateQueries({ queryKey: ["cart"] });
-    nav({ to: "/" });
+ async function google() {
+  try {
+   const { error } = await supabase.auth.signInWithOAuth({
+    provider: "google",
+    options: { redirectTo: window.location.origin },
+   });
+   if (error) throw error;
+  } catch (err) {
+   toast.error((err as Error).message);
   }
+ }
 
   const field =
     "w-full rounded-2xl bg-card px-4 py-3.5 text-sm shadow-soft outline-none ring-primary focus:ring-2";

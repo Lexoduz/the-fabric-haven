@@ -1,4 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { env } from "cloudflare:workers";
+
 import { createClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/integrations/supabase/types";
 
@@ -7,10 +9,10 @@ function bagTotals(subtotal: number) {
   return { subtotal, discount, total: Math.round(subtotal * 100) / 100 };
 }
 
-function userClient(token: string) {
-  const key =
-    process.env["VITE_SUPABASE_PUBLISHABLE_KEY"] || process.env["SUPABASE_PUBLISHABLE_KEY"]!;
-  const url = process.env["VITE_SUPABASE_URL"] || process.env["SUPABASE_URL"]!;
+async function userClient(token: string) {
+ const key =
+ env.VITE_SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_PUBLISHABLE_KEY!;
+ const url = env.VITE_SUPABASE_URL || env.SUPABASE_URL!;
   if (key.startsWith("sb_secret_")) {
     throw new Error(
       "[Supabase] Secret API key is not allowed for checkout; use a publishable key.",
@@ -45,9 +47,9 @@ async function handleCheckout(request: Request): Promise<Response> {
   const token = rawAuth.replace(/^Bearer\s+/i, "").trim();
   if (!token) return jsonError("Unauthorized", 401);
 
-  const supabaseUrl = process.env["VITE_SUPABASE_URL"] || process.env["SUPABASE_URL"];
-  const supabaseKey =
-    process.env["VITE_SUPABASE_PUBLISHABLE_KEY"] || process.env["SUPABASE_PUBLISHABLE_KEY"];
+ const supabaseUrl = env.VITE_SUPABASE_URL || env.SUPABASE_URL;
+ const supabaseKey =
+  env.VITE_SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_PUBLISHABLE_KEY;
   if (!supabaseUrl || !supabaseKey) {
     console.error("[checkout] missing Supabase publishable env");
     return jsonError("Server not configured", 500);
@@ -57,7 +59,7 @@ async function handleCheckout(request: Request): Promise<Response> {
     return jsonError("Server not configured", 500);
   }
 
-  const sbUser = userClient(token);
+ const sbUser = await userClient(token);
   let userId: string;
   try {
     const { data, error } = await sbUser.auth.getUser(token);
@@ -309,3 +311,9 @@ async function handleCheckout(request: Request): Promise<Response> {
 export const Route = createFileRoute("/api/checkout")({
   server: { handlers: { POST: ({ request }) => handleCheckout(request) } },
 });
+
+
+
+
+
+
