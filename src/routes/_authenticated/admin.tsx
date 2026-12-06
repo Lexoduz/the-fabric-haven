@@ -1,3 +1,4 @@
+import { compressImage, isOptimizedOverTarget } from "@/lib/imageCompression";
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -217,11 +218,20 @@ function AdminPage() {
     setUploading(true);
     setUploadedFileName(file.name);
     try {
-      const ext = file.name.split(".").pop() ?? "bin";
-      const path = `${crypto.randomUUID()}.${ext}`;
-      const { error: uploadError } = await supabase.storage
-        .from("product-images")
-        .upload(path, file, { upsert: false });
+  let compressed;
+  try {
+    compressed = await compressImage(file);
+  } catch (e: unknown) {
+    toast.error(e instanceof Error ? e.message : "Image compression failed");
+    return;
+  }
+  if (isOptimizedOverTarget(compressed.optimizedSize)) {
+    toast.warning("Optimized image is larger than 500 KB target");
+  }
+  const path = `${crypto.randomUUID()}.${compressed.extension}`;
+  const { error: uploadError } = await supabase.storage
+    .from("product-images")
+    .upload(path, compressed.file, { upsert: false, contentType: compressed.mimeType });
       if (uploadError) throw uploadError;
       const { data: signed, error: signError } = await supabase.storage
         .from("product-images")

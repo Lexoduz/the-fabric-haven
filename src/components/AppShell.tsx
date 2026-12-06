@@ -37,11 +37,11 @@ export function AppShell({ children }: { children: ReactNode }) {
       try {
         const { data, error } = await supabase
           .from("admin_users")
-          .select("user_id")
+          .select("role")
           .eq("user_id", user.id)
           .maybeSingle();
         if (error) return false;
-        return Boolean(data);
+        return data?.role === "principal_admin" || data?.role === "admin";
       } catch {
         return false;
       }
@@ -65,7 +65,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <header className="sticky top-0 z-30 border-b border-white/5 bg-[#0B1210] shadow-[0_4px_24px_rgba(0,0,0,0.4)]">
         {/* Green top accent - matches storefront sign */}
         <div className="h-[5px] w-full bg-[#16A538]" aria-hidden="true" />
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 md:px-6 md:py-4">
+ <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-2 py-3 md:px-6 md:py-4">
           <Link to="/" className="flex items-center gap-3 md:gap-4">
             <GeneraSherifLogo size={52} />
             <div className="flex flex-col">
@@ -146,7 +146,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <main>{children}</main>
 
-      <footer className="border-t border-border bg-card/60 px-4 py-2 text-center text-xs text-muted-foreground md:px-6">
+      <footer className="border-t border-border bg-card/60 px-2 py-2 text-center text-xs text-muted-foreground md:px-6">
         <p className="font-medium text-foreground/80">Genera Sherif Fabrics Store</p>
         <p className="mt-1">RC 2758735</p>
         {showAdminLink && (
