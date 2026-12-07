@@ -607,9 +607,9 @@ function AdminPage() {
               return (
                 <div
                   key={admin.user_id}
-                  className="flex items-center justify-between border rounded p-3 gap-3"
+  className="flex w-full min-w-0 items-center justify-between gap-3 border rounded p-3"
                 >
-                  <div className="min-w-0">
+  <div className="min-w-0 flex-1">
                     <div className="font-medium truncate">{admin.email ?? "Email unavailable"}</div>
                     <div className="text-xs text-muted-foreground truncate">{admin.user_id}</div>
                     <div className="text-xs text-muted-foreground">Role: {admin.role}</div>
@@ -619,9 +619,10 @@ function AdminPage() {
                       <Button
                         variant="destructive"
                         size="sm"
-                        disabled={revokeAdminMutation.isPending}
-                      >
-                        {isRevoking ? "Revoking..." : "Revoke"}
+  className="shrink-0"
+  disabled={revokeAdminMutation.isPending}
+  >
+  {isRevoking ? "Revoking..." : "Revoke"}
                       </Button>
                     </AlertDialogTrigger>
                     <AlertDialogContent>
