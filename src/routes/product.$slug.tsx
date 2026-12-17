@@ -10,7 +10,7 @@ import {
   useProductReviews,
   useSubmitProductReview,
 } from "@/lib/store";
-import { money, productImage } from "@/lib/products";
+import { handleImageError, money, productImage } from "@/lib/products";
 
 export const Route = createFileRoute("/product/$slug")({
   loader: async ({ context, params }) => {
@@ -87,6 +87,7 @@ function ProductPage() {
           key={p.id}
           src={productImage(p)}
           alt={p.name}
+onError={handleImageError}
           width={816}
           height={816}
           className="aspect-square w-full animate-rise object-cover md:rounded-3xl"
@@ -102,6 +103,7 @@ function ProductPage() {
               <img
                 src={productImage(s)}
                 alt={s.name}
+onError={handleImageError}
                 width={56}
                 height={56}
                 loading="lazy"
@@ -314,10 +316,10 @@ function ProductPage() {
         <div className="fixed inset-x-0 bottom-20 z-30 flex flex-col gap-2 bg-background/90 px-5 py-3 backdrop-blur md:static md:mt-8 md:flex-row md:items-center md:bg-transparent md:p-0">
           <button
             onClick={() => addToBag.mutate({ productId: p.id, quantity: qty, color, product: p })}
-            disabled={addToBag.isPending}
+            disabled={addToBag.isPending || !p.is_in_stock}
             className="flex w-full items-center justify-center gap-2 rounded-full bg-primary py-3.5 font-bold text-primary-foreground shadow-lift transition-transform hover:scale-[1.02] active:scale-95 disabled:opacity-60 md:flex-1"
           >
-            <ShoppingBag className="size-4" /> {user ? "Add to Cart" : "Add to Bag"}
+            {p.is_in_stock ? (<><ShoppingBag className="size-4" /> {user ? "Add to Cart" : "Add to Bag"}</>) : (<>Out of Stock</>)}
           </button>
           <a
             href={user ? whatsappHref : guestWhatsappHref}

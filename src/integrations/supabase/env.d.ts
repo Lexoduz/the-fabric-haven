@@ -1,0 +1,13 @@
+declare namespace Cloudflare {
+ interface Env {
+ VITE_SUPABASE_PROJECT_ID: string;
+ VITE_SUPABASE_URL: string;
+ VITE_SUPABASE_PUBLISHABLE_KEY: string;
+ SUPABASE_PROJECT_ID: string;
+ SUPABASE_URL: string;
+ SUPABASE_PUBLISHABLE_KEY: string;
+ SUPABASE_SERVICE_ROLE_KEY: string;
+ IMAGEKIT_PUBLIC_KEY?: string;
+ IMAGEKIT_PRIVATE_API_KEY?: string;
+ }
+}

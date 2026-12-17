@@ -17,7 +17,6 @@ import { Route as AuthenticatedAccountRouteImport } from './routes/_authenticate
 import { Route as AuthenticatedAdminRouteImport } from './routes/_authenticated/admin'
 import { Route as AuthenticatedBagRouteImport } from './routes/_authenticated/bag'
 import { Route as AuthenticatedFavoritesRouteImport } from './routes/_authenticated/favorites'
-import { Route as ApiCheckoutRouteImport } from './routes/api/checkout'
 import { Route as AuthResetRouteImport } from './routes/auth.reset'
 import { Route as ProductSlugRouteImport } from './routes/product.$slug'
 
@@ -60,11 +59,6 @@ const AuthenticatedFavoritesRoute = AuthenticatedFavoritesRouteImport.update({
   path: '/favorites',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
-const ApiCheckoutRoute = ApiCheckoutRouteImport.update({
-  id: '/api/checkout',
-  path: '/api/checkout',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const AuthResetRoute = AuthResetRouteImport.update({
   id: '/reset',
   path: '/reset',
@@ -84,7 +78,6 @@ export interface FileRoutesByFullPath {
   '/admin': typeof AuthenticatedAdminRoute
   '/bag': typeof AuthenticatedBagRoute
   '/favorites': typeof AuthenticatedFavoritesRoute
-  '/api/checkout': typeof ApiCheckoutRoute
   '/auth/reset': typeof AuthResetRoute
   '/product/$slug': typeof ProductSlugRoute
 }
@@ -96,7 +89,6 @@ export interface FileRoutesByTo {
   '/admin': typeof AuthenticatedAdminRoute
   '/bag': typeof AuthenticatedBagRoute
   '/favorites': typeof AuthenticatedFavoritesRoute
-  '/api/checkout': typeof ApiCheckoutRoute
   '/auth/reset': typeof AuthResetRoute
   '/product/$slug': typeof ProductSlugRoute
 }
@@ -110,7 +102,6 @@ export interface FileRoutesById {
   '/_authenticated/admin': typeof AuthenticatedAdminRoute
   '/_authenticated/bag': typeof AuthenticatedBagRoute
   '/_authenticated/favorites': typeof AuthenticatedFavoritesRoute
-  '/api/checkout': typeof ApiCheckoutRoute
   '/auth/reset': typeof AuthResetRoute
   '/product/$slug': typeof ProductSlugRoute
 }
@@ -124,7 +115,6 @@ export interface FileRouteTypes {
     | '/admin'
     | '/bag'
     | '/favorites'
-    | '/api/checkout'
     | '/auth/reset'
     | '/product/$slug'
   fileRoutesByTo: FileRoutesByTo
@@ -136,7 +126,6 @@ export interface FileRouteTypes {
     | '/admin'
     | '/bag'
     | '/favorites'
-    | '/api/checkout'
     | '/auth/reset'
     | '/product/$slug'
   id:
@@ -149,7 +138,6 @@ export interface FileRouteTypes {
     | '/_authenticated/admin'
     | '/_authenticated/bag'
     | '/_authenticated/favorites'
-    | '/api/checkout'
     | '/auth/reset'
     | '/product/$slug'
   fileRoutesById: FileRoutesById
@@ -159,7 +147,6 @@ export interface RootRouteChildren {
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRouteWithChildren
   SearchRoute: typeof SearchRoute
-  ApiCheckoutRoute: typeof ApiCheckoutRoute
   ProductSlugRoute: typeof ProductSlugRoute
 }
 
@@ -221,13 +208,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedFavoritesRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/api/checkout': {
-      id: '/api/checkout'
-      path: '/api/checkout'
-      fullPath: '/api/checkout'
-      preLoaderRoute: typeof ApiCheckoutRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/auth/reset': {
       id: '/auth/reset'
       path: '/reset'
@@ -277,7 +257,6 @@ const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRouteWithChildren,
   SearchRoute: SearchRoute,
-  ApiCheckoutRoute: ApiCheckoutRoute,
   ProductSlugRoute: ProductSlugRoute,
 }
 export const routeTree = rootRouteImport

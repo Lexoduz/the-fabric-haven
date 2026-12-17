@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Heart, Plus, Star } from "lucide-react";
-import { money, productImage, type Product } from "@/lib/products";
+import { handleImageError, money, productImage, type Product } from "@/lib/products";
 
 export function ProductCard({
   p,
@@ -28,6 +28,7 @@ export function ProductCard({
         <img
           src={productImage(p)}
           alt={p.name}
+onError={handleImageError}
           loading="lazy"
           width={816}
           height={816}

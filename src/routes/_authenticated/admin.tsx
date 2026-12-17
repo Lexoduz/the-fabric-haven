@@ -3,7 +3,11 @@ import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { type Product, money, withSignedProductImages } from "@/lib/products";
+import {
+  type Product,
+  money,
+} from "@/lib/products";
+import { generateProductSlug } from "@/lib/slug";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -26,6 +30,8 @@ import {
 } from "@/lib/admin.functions";
 import { getAdminOrder, listAdminOrders } from "@/lib/admin-orders.functions";
 import { saveProduct } from "@/lib/admin-products.functions";
+import { getImageKitUploadAuth } from "@/lib/imagekit.functions";
+import { uploadToImageKit } from "@/lib/imagekit-upload";
 
 const PRINCIPAL_ADMIN_USER_ID = "ffc2624a-3811-493a-b7e4-fc53918c68ff";
 
@@ -53,6 +59,7 @@ function AdminPage() {
   const { adminRole } = Route.useRouteContext();
   const isPrincipalAdmin = adminRole === "principal_admin";
   const [editing, setEditing] = useState<Product | null>(null);
+const [slugAuto, setSlugAuto] = useState(true);
   const [form, setForm] = useState<Partial<Product>>({});
   const [colors, setColors] = useState<string[]>([]);
   const [colorInput, setColorInput] = useState("");
@@ -62,6 +69,7 @@ function AdminPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [adminEmail, setAdminEmail] = useState("");
   const [orderPage, setOrderPage] = useState(1);
+ const [productFilter, setProductFilter] = useState("active");
   const [orderPageSize] = useState(10);
   const [orderStatusFilter, setOrderStatusFilter] = useState("");
   const [orderSearchInput, setOrderSearchInput] = useState("");
@@ -76,7 +84,7 @@ function AdminPage() {
         .select("*")
         .order("created_at", { ascending: false });
       if (error) throw error;
-      return withSignedProductImages((data ?? []) as Product[]);
+    return (data ?? []) as Product[];
     },
   });
 
@@ -94,6 +102,8 @@ function AdminPage() {
         ...(payload.unit !== undefined ? { unit: payload.unit } : {}),
         colors: payload.colors ?? colors,
         ...(payload.image_url !== undefined ? { image_url: payload.image_url } : {}),
+ ...(payload.is_in_stock !== undefined ? { is_in_stock: payload.is_in_stock } : {}),
+ ...(payload.is_deleted !== undefined ? { is_deleted: payload.is_deleted } : {}),
         ...(payload.rating !== undefined ? { rating: payload.rating } : {}),
         ...(payload.reviews !== undefined ? { reviews: payload.reviews } : {}),
       };
@@ -102,26 +112,66 @@ function AdminPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin-products"] });
       setEditing(null);
+      qc.invalidateQueries({ queryKey: ["products"] });
       setForm({});
       setColors([]);
+	setSlugAuto(true);
       toast.success("Product saved");
     },
     onError: (e: unknown) => toast.error(e instanceof Error ? e.message : "Save failed"),
+ 
+ });
+
+ const restoreMutation = useMutation({
+   mutationFn: async (id: string) => {
+     const { error } = await supabase.from("products").update({ is_deleted: false }).eq("id", id);
+     if (error) throw error;
+   },
+   onSuccess: () => {
+     qc.invalidateQueries({ queryKey: ["admin-products"] });
+     toast.success("Product restored");
+      qc.invalidateQueries({ queryKey: ["products"] });
+   },
+   onError: (e: unknown) => toast.error(e instanceof Error ? e.message : "Restore failed"),
+ });
+ 
+ const stockMutation = useMutation({
+   mutationFn: async (args: { id: string; inStock: boolean }) => {
+     const { error } = await supabase.from("products").update({ is_in_stock: args.inStock }).eq("id", args.id);
+     if (error) throw error;
+   },
+   onSuccess: () => {
+     qc.invalidateQueries({ queryKey: ["admin-products"] });
+     toast.success("Stock updated");
+      qc.invalidateQueries({ queryKey: ["products"] });
+   },
+   onError: (e: unknown) => toast.error(e instanceof Error ? e.message : "Stock update failed"),
   });
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase.from("products").delete().eq("id", id);
+      const { error } = await supabase.from("products").update({ is_deleted: true }).eq("id", id);
       if (error) throw error;
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin-products"] });
       toast.success("Product deleted");
+      qc.invalidateQueries({ queryKey: ["products"] });
     },
     onError: (e: unknown) => toast.error(e instanceof Error ? e.message : "Delete failed"),
-  });
+
+ });
+
 
   const products = productsQuery.data ?? [];
+const existingSlugs = products.map((p) => p.slug);
+ const filteredProducts = products.filter((p) => {
+   if (productFilter === "active") return !p.is_deleted;
+   if (productFilter === "deleted") return p.is_deleted;
+   if (productFilter === "in_stock") return !p.is_deleted && p.is_in_stock;
+   if (productFilter === "out_of_stock") return !p.is_deleted && !p.is_in_stock;
+   return true;
+ });
 
   const adminsQuery = useQuery({
     queryKey: ["admin-users"],
@@ -228,18 +278,12 @@ function AdminPage() {
   if (isOptimizedOverTarget(compressed.optimizedSize)) {
     toast.warning("Optimized image is larger than 500 KB target");
   }
-  const path = `${crypto.randomUUID()}.${compressed.extension}`;
-  const { error: uploadError } = await supabase.storage
-    .from("product-images")
-    .upload(path, compressed.file, { upsert: false, contentType: compressed.mimeType });
-      if (uploadError) throw uploadError;
-      const { data: signed, error: signError } = await supabase.storage
-        .from("product-images")
-        .createSignedUrl(path, 3600);
-      if (signError) throw signError;
-      setForm((prev) => ({ ...prev, image_url: path }));
-      setPreviewUrl(signed.signedUrl);
-      toast.success("Image uploaded");
+ const path = `${crypto.randomUUID()}.${compressed.extension}`;
+ const auth = await getImageKitUploadAuth();
+ const url = await uploadToImageKit(compressed.file, auth, path);
+ setForm((prev) => ({ ...prev, image_url: url }));
+ setPreviewUrl(url);
+ toast.success("Image uploaded");
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : "Upload failed");
     } finally {
@@ -272,8 +316,13 @@ function AdminPage() {
       <h1 className="text-2xl font-bold mb-6">Admin Dashboard</h1>
       <section className="mb-8">
         <h2 className="text-xl font-semibold mb-3">Products</h2>
+ <div className="flex gap-2 mb-3">
+   {["active","deleted","in_stock","out_of_stock"].map((f) => (
+     <Button key={f} size="sm" variant={productFilter === f ? "default" : "outline"} onClick={() => setProductFilter(f)}>{f.replace("_"," ").replace(/\b\w/g,c=>c.toUpperCase())}</Button>
+   ))}
+ </div>
         <div className="grid gap-3 mb-4">
-          {products.map((p) => (
+          {filteredProducts.map((p) => (
             <div key={p.id} className="flex items-center justify-between border rounded p-3">
               <div>
                 <div className="font-medium">{p.name}</div>
@@ -292,6 +341,7 @@ function AdminPage() {
                     setEditing(p);
                     setForm(p);
                     setColors(p.colors ?? []);
+                          setSlugAuto(false);
                   }}
                 >
                   Edit
@@ -400,12 +450,31 @@ function AdminPage() {
           <Input
             placeholder="slug"
             value={form.slug ?? ""}
-            onChange={(e) => setForm({ ...form, slug: e.target.value })}
+  onChange={(e) => {
+    setForm({ ...form, slug: e.target.value });
+    setSlugAuto(false);
+  }}
           />
+<Button
+  variant="outline"
+  size="sm"
+  onClick={() => {
+    setSlugAuto(true);
+    if (form.name) setForm({ ...form, slug: generateProductSlug(form.name, existingSlugs) });
+  }}
+>
+  Auto
+</Button>
           <Input
             placeholder="name"
             value={form.name ?? ""}
-            onChange={(e) => setForm({ ...form, name: e.target.value })}
+  onChange={(e) => {
+    const name = e.target.value;
+    setForm({ ...form, name });
+    if (slugAuto) {
+      setForm((prev) => ({ ...prev, slug: generateProductSlug(name, existingSlugs) }));
+    }
+  }}
           />
           <Input
             placeholder="brand"
@@ -526,13 +595,17 @@ function AdminPage() {
           <div className="flex gap-2">
             <Button
               onClick={() => {
+ if (uploading) {
+ toast.error("Please wait for the image upload to finish.");
+ return;
+ }
                 if (!form.category) {
                   toast.error("Please select a department.");
                   return;
                 }
                 saveMutation.mutate({ ...form, colors });
               }}
-              disabled={saveMutation.isPending}
+disabled={uploading || saveMutation.isPending}
             >
               {saveMutation.isPending ? "Saving..." : "Save"}
             </Button>
@@ -543,6 +616,7 @@ function AdminPage() {
                   setEditing(null);
                   setForm({});
                   setColors([]);
+				setSlugAuto(true);
                 }}
               >
                 Cancel

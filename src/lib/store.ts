@@ -323,12 +323,11 @@ export const productsQuery = queryOptions({
   refetchInterval: 50 * 60 * 1000,
   queryFn: async () => {
     const { data, error } = await supabase.from("products").select("*").order("created_at");
-    if (error) throw error;
-    const base = (data as Product[]) ?? [];
-    return await withSignedProductImages(base);
-  },
+ if (error) throw error;
+ const filtered = ((data as Product[]) ?? []).filter((p) => !p.is_deleted);
+ return await withSignedProductImages(filtered);
+ },
 });
-
 export type CartRow = {
   id: string;
   quantity: number;
@@ -437,6 +436,10 @@ export function useStoreActions(userId?: string) {
       color?: string | null | undefined;
       product?: Product;
     }) => {
+ if (v.product && (v.product.is_deleted || !v.product.is_in_stock)) {
+ throw new Error("This product is no longer available");
+ }
+
       if (!userId) {
         const cart = loadGuestCart();
         // Check if adding different product

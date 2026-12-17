@@ -4,7 +4,7 @@ import { Minus, Plus, Trash2, Bookmark, ShoppingBag, MessageCircle } from "lucid
 import { useCart, useStoreActions } from "@/lib/store";
 import { useSession } from "@/lib/store";
 import { loadDemoGuestCart, saveDemoGuestCart, type GuestCartItem } from "@/lib/store";
-import { bagTotals, money, productImage } from "@/lib/products";
+import { bagTotals, handleImageError, money, productImage } from "@/lib/products";
 
 export const Route = createFileRoute("/_authenticated/bag")({
   head: () => ({
@@ -91,6 +91,7 @@ function Bag() {
             <img
               src={productImage(i.product)}
               alt={i.product.name}
+onError={handleImageError}
               width={80}
               height={80}
               loading="lazy"
@@ -108,6 +109,9 @@ function Bag() {
                 Price per {i.product.unit}{" "}
                 <span className="font-bold text-foreground">{money(i.product.price)}</span>
               </p>
+ {(!i.product.is_in_stock || i.product.is_deleted) && (
+ <p className="text-xs font-semibold text-red-600">This product is no longer available.</p>
+ )}
               <div className="mt-2 flex items-center gap-2">
                 <button
                   onClick={() => updateItem.mutate({ id: i.id, quantity: i.quantity - 1 })}
@@ -188,6 +192,7 @@ function Bag() {
                 <img
                   src={productImage(i.product)}
                   alt={i.product.name}
+onError={handleImageError}
                   width={64}
                   height={64}
                   className="size-16 rounded-xl object-cover"

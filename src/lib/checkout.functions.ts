@@ -18,7 +18,7 @@ export const placeOrder = createServerFn({ method: "POST" })
     const { supabase, userId } = context;
     const { data: rows, error } = await supabase
       .from("cart_items")
-      .select("id, quantity, color, saved_for_later, product:products(name, slug, price)")
+ .select("id, quantity, color, saved_for_later, product:products(name, slug, price, is_deleted, is_in_stock)")
       .in("id", data.cartItemIds)
       .eq("saved_for_later", false);
     if (error) throw new Error(error.message);
@@ -26,6 +26,8 @@ export const placeOrder = createServerFn({ method: "POST" })
       row.product ? [{ ...row, product: row.product }] : [],
     );
     if (items.length === 0) throw new Error("Your bag is empty");
+ const unavailable = items.filter((i) => i.product.is_deleted || !i.product.is_in_stock).map((i) => i.product.name);
+ if (unavailable.length > 0) throw new Error(`These items are no longer available: ${unavailable.join(", ")}. Please review your cart.`);
 
     const sub = items.reduce((s, i) => s + Number(i.product.price) * i.quantity, 0);
     const t = bagTotals(Math.round(sub * 100) / 100);

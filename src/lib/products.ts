@@ -8,6 +8,7 @@ import chiffon from "@/assets/p-chiffon-georgette.jpg";
 import yarn from "@/assets/p-worsted-yarn-380.jpg";
 import type { Tables } from "@/integrations/supabase/types";
 import { supabase } from "@/integrations/supabase/client";
+import type { SyntheticEvent } from "react";
 
 export type Product = Tables<"products">;
 
@@ -23,7 +24,19 @@ const images: Record<string, string> = {
 };
 
 export const productImage = (p: Pick<Product, "slug" | "image_url">) =>
-  images[p.slug] ?? p.image_url ?? velvet;
+  images[p.slug] ??
+  (typeof p.image_url === "string" &&
+  (p.image_url.startsWith("http://") || p.image_url.startsWith("https://"))
+    ? p.image_url
+    : velvet);
+
+export const handleImageError = (event: SyntheticEvent<HTMLImageElement>) => {
+  const img = event.currentTarget;
+  if (img.dataset.fallbackApplied !== "true") {
+    img.dataset.fallbackApplied = "true";
+    img.src = velvet;
+  }
+};
 
 export const money = (n: number) =>
   new Intl.NumberFormat("en-NG", {
@@ -42,10 +55,10 @@ export async function withSignedProductImages(products: Product[]): Promise<Prod
         const { data, error } = await supabase.storage
           .from("product-images")
           .createSignedUrl(path, 3600);
-        if (error || !data) return p;
-        return { ...p, image_url: data.signedUrl };
+ if (error || !data) return { ...p, image_url: velvet };
+ return { ...p, image_url: data.signedUrl };
       } catch {
-        return p;
+  return { ...p, image_url: velvet };
       }
     }),
   );
